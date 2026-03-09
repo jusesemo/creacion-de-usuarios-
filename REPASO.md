@@ -28,7 +28,7 @@ Proyecto **Spring Boot** (Java) creado con **Spring Initializr** para practicar 
 
 ### Idea clave
 - El `package` de esta clase define el **paquete raíz**.
-- Spring hace “component scanning” (descubre controllers/services/etc.) desde ese paquete hacia abajo.
+- Spring hace "component scanning" (descubre controllers/services/etc.) desde ese paquete hacia abajo.
 
 ## 4) Controllers (capa HTTP)
 
@@ -102,27 +102,232 @@ En el log verás algo como:
 server.port=8081
 ```
 
-## 9) Próximo objetivo (lo que vamos a construir después)
+## 9) ¿Qué hemos construido hasta ahora? (Explicación paso a paso)
 
-Construir el módulo de usuarios con SRP:
+### 🏗️ ORDEN CORRECTO DE CONSTRUCCIÓN (SRP)
 
-1. `model/User`
-2. `controller/UserController` (endpoints)
-3. `service/UserService` (casos de uso)
-4. `validator/UserValidator`
-5. `repository/UserRepository` (JSON)
-6. `exception/*`
+#### Paso 1: MODEL (`User.java`) - Los datos y sus reglas
+**¿Por qué primero?** Porque todo lo demás depende de los datos.
+
+```java
+package creacion_de_usuarios_estudio.model;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data  // 🔥 Lombok: genera getters, setters, toString, equals, hashCode automáticamente
+@NoArgsConstructor  // 🔥 Lombok: genera constructor vacío
+public class User {
+    @NotBlank(message = "name is required")  // 🔥 Validación: no puede estar vacío
+    private String name;
+
+    @NotBlank(message = "email is required")
+    @Email(message = "email must be valid")  // 🔥 Validación: debe tener formato email
+    private String email;
+
+    @NotBlank(message = "password is required")
+    private String password;
+
+    @NotBlank(message = "role is required")
+    private String role;
+}
+```
+
+**📝 Qué debes recordar:**
+- `@Data` → No escribas getters/setters, Lombok lo hace por ti
+- `@NotBlank` → Spring valida automáticamente que el campo no esté vacío
+- `@Email` → Spring valida que tenga formato de email
+- **Model = Datos + Reglas de validación**
+
+---
+
+#### Paso 2: SERVICE (`UserService.java`) - La lógica de negocio
+**¿Por qué segundo?** Porque el controller necesita alguien que haga el trabajo.
+
+```java
+package creacion_de_usuarios_estudio.service;
+
+import creacion_de_usuarios_estudio.model.User;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Service  // 🔥 Le dice a Spring: "esta clase es un servicio, inyéctala donde se necesite"
+public class UserService {
+    
+    // 🔥 Almacenamiento temporal (en memoria) - se pierde al reiniciar
+    private final List<User> users = new ArrayList<>();
+
+    // 🔥 Lógica de negocio: crear usuario
+    public User create(User user) {
+        User created = new User();  // Crear nueva instancia (evita modificar el original)
+        created.setName(user.getName());      // Copiar datos uno por uno
+        created.setEmail(user.getEmail());
+        created.setPassword(user.getPassword());
+        created.setRole(user.getRole());
+
+        users.add(created);  // Guardar en memoria
+        return created;      // Devolver el creado
+    }
+
+    // 🔥 Lógica de negocio: listar todos
+    public List<User> findAll() {
+        return new ArrayList<>(users);  // Devolver copia (seguridad: no pueden modificar la original)
+    }
+}
+```
+
+**📝 Qué debes recordar:**
+- `@Service` → Marca como componente de Spring para inyección automática
+- **Service = Lógica de negocio pura** (no sabe de HTTP, no sabe de JSON)
+- Lista en memoria = temporal (más adelante cambiaremos por Repository)
+
+---
+
+#### Paso 3: CONTROLLER (`UserController.java`) - La puerta de entrada HTTP
+**¿Por qué tercero?** Porque necesita Model y Service ya existentes.
+
+```java
+package creacion_de_usuarios_estudio.controller;
+
+import creacion_de_usuarios_estudio.model.User;
+import creacion_de_usuarios_estudio.service.UserService;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController  // 🔥 "Esta clase maneja requests HTTP"
+@RequestMapping("/users")  // 🔥 "Base URL: /users"
+public class UserController {
+
+    private final UserService userService;  // 🔥 Dependencia que necesita
+
+    // 🔥 Inyección por constructor (Spring crea UserService y lo inyecta automáticamente)
+    public UserController(UserService userService) {
+        this.userService = userService;
+    }
+
+    // 🔥 Endpoint POST: crear usuario
+    @PostMapping
+    public User create(@Valid @RequestBody User user) {
+        return userService.create(user);  // 🔥 Delegar al servicio (SRP)
+    }
+
+    // 🔥 Endpoint GET: listar usuarios
+    @GetMapping
+    public List<User> findAll() {
+        return userService.findAll();  // 🔥 Delegar al servicio (SRP)
+    }
+}
+```
+
+**📝 Qué debes recordar:**
+- `@RestController` → Maneja HTTP, convierte return a JSON automáticamente
+- `@RequestMapping("/users")` → URL base para todos los métodos de esta clase
+- `@PostMapping` → Responde a POST `/users`
+- `@GetMapping` → Responde a GET `/users`
+- `@Valid @RequestBody` → Spring valida automáticamente antes de llegar al método
+- **Controller = HTTP puro** (no tiene lógica de negocio, solo delega)
+
+---
+
+#### Paso 4: EXCEPTION HANDLER (`ValidationExceptionHandler.java`) - Manejo global de errores
+**¿Por qué último?** Porque necesita que todo lo demás exista para saber qué errores puede haber.
+
+```java
+package creacion_de_usuarios_estudio.exception;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+@RestControllerAdvice  // 🔥 "Esta clase maneja excepciones de TODOS los controllers"
+public class ValidationExceptionHandler {
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)  // 🔥 "Captura este error específico"
+    public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        
+        // 🔥 Recorrer todos los errores de validación y construir mapa campo → mensaje
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            errors.put(fieldError.getField(), fieldError.getDefaultMessage());
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", "Validation failed");
+        body.put("errors", errors);
+
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);  // 🔥 HTTP 400 + JSON
+    }
+}
+```
+
+**📝 Qué debes recordar:**
+- `@RestControllerAdvice` → Aplica a todos los controllers del proyecto
+- `@ExceptionHandler` → Maneja una excepción específica
+- `ResponseEntity` → Control total sobre respuesta HTTP (status + body)
+- **Exception Handler = Traductor de errores** (convierte excepciones a JSON claros)
+
+---
+
+### 🔄 FLUJO COMPLETO (con errores)
+
+```
+POST /users (JSON inválido)
+    ↓
+UserController.create(@Valid @RequestBody)
+    ↓
+Spring Validation (@NotBlank, @Email)
+    ↓
+❌ Falla validación → MethodArgumentNotValidException
+    ↓
+ValidationExceptionHandler.handleValidation()
+    ↓
+HTTP 400 + JSON con errores
+```
+
+---
+
+### 📋 RESUMEN POR LÍNEA DE CÓDIGO
+
+| Archivo | Línea clave | Qué hace | Por qué va ahí |
+|---------|-------------|----------|----------------|
+| `User.java` | `@NotBlank(message = "name is required")` | Valida campo | Model = datos + reglas |
+| `UserService.java` | `users.add(created)` | Guarda en memoria | Service = lógica de negocio |
+| `UserController.java` | `@Valid @RequestBody User user` | Recibe y valida JSON | Controller = HTTP |
+| `ValidationExceptionHandler.java` | `@ExceptionHandler(MethodArgumentNotValidException.class)` | Captura error | Exception = manejo global |
+
+---
+
+## 10) Próximo objetivo (Repository JSON)
+
+Ahora que entendiste el orden y por qué cada cosa va donde va, agregaremos:
+
+**Paso 5: REPOSITORY** (`UserRepository.java`) - Persistencia en JSON
+- Guardar usuarios en archivo JSON
+- Leer usuarios del archivo JSON
+- Reemplazar lista en memoria por persistencia real
 
 ---
 
 ## Checklist de avance
 
 - [x] Proyecto creado con Spring Initializr
-- [x] Dependencias REST agregadas (`spring-boot-starter-web`)
+- [x] Dependencias REST y validación agregadas
 - [x] App levanta con `./mvnw clean spring-boot:run`
 - [x] Endpoint simple funcionando (`GET /test`)
-- [ ] Crear `User` (model)
-- [ ] Crear `UserController`
-- [ ] Crear `UserService`
-- [ ] Agregar validación y excepciones
-- [ ] Persistencia en JSON
+- [x] Model `User` con validaciones (`@NotBlank`, `@Email`)
+- [x] Service `UserService` con lógica de negocio
+- [x] Controller `UserController` con endpoints REST
+- [x] Exception Handler `ValidationExceptionHandler` con JSON de errores
+- [ ] Repository `UserRepository` (persistencia JSON)

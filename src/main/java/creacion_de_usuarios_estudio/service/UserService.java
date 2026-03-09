@@ -9,20 +9,22 @@ import java.util.List;
 @Service
 public class UserService {
 
-    private final List<User> users = new ArrayList<>();
+    private final List<User> userList = new ArrayList<>(); 
 
-    public User create(User user) {
-        User created = new User();
-        created.setName(user.getName());
-        created.setEmail(user.getEmail());
-        created.setPassword(user.getPassword());
-        created.setRole(user.getRole());
+    
 
-        users.add(created);
-        return created;
+    public User create(User incomingUser) {
+        User createdUser = new User();
+        createdUser.setName(incomingUser.getName());
+        createdUser.setEmail(incomingUser.getEmail());
+        createdUser.setPassword(incomingUser.getPassword());
+        createdUser.setRole(incomingUser.getRole());
+
+        userList.add(createdUser);
+        return createdUser;
     }
 
     public List<User> findAll() {
-        return new ArrayList<>(users);
+        return new ArrayList<>(userList);
     }
 }
